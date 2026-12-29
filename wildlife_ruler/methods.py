@@ -1,6 +1,7 @@
 from abc import ABC, abstractmethod
 import cv2
 import numpy as np
+import torch
 from PIL import Image
 from ultralytics import YOLO
 from .centerline import best_mask_for_class, get_centerline, fill_mask_axis_1, longest_distance_one_mask, longest_distance_two_masks
@@ -33,15 +34,20 @@ class MethodSAM3(Method):
         pass
 
     def _get_masks(self, image: Image.Image) -> list[np.ndarray]:
-        inference_state = self.processor.set_image(image)
-        self.processor.reset_all_prompts(inference_state)
-        inference_state = self.processor.set_text_prompt(state=inference_state, prompt=self.prompt)
+        inputs = self.processor(images=image, text=self.prompt, return_tensors="pt")
+        inputs = inputs.to(self.model.device, dtype=self.model.dtype)
+        with torch.inference_mode():
+            outputs = self.model(**inputs)
+        results = self.processor.post_process_instance_segmentation(
+            outputs,
+            threshold=0.5,
+            mask_threshold=0.5,
+            target_sizes=[(image.height, image.width)]
+        )[0]
 
         masks = []
-        for m in inference_state["masks"]:
+        for m in results["masks"]:
             m = m.cpu().numpy().astype(bool)
-            if m.ndim == 3 and m.shape[0] == 1:
-                m = m[0]
             if m.sum() > self.min_area:
                 masks.append(m)
         return masks
