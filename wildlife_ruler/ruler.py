@@ -33,9 +33,7 @@ def rescale_to_original(pixel_array, left, top, scale):
 
 
 # ---- Main Inference and Drawing ----
-def infer_and_draw(
-    image_pil: Image.Image, infer_image_size: int = 768
-) -> tuple[np.ndarray, float, float, np.ndarray, np.ndarray]:
+def infer_and_draw(image_pil: Image.Image, infer_image_size: int = 768) -> tuple[np.ndarray, float, float, np.ndarray, np.ndarray]:
     image = np.array(image_pil).astype(np.float32) / 255.0
     if image.ndim == 2:
         image = np.stack([image] * 3, axis=-1)
