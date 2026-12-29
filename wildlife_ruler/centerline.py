@@ -1,8 +1,9 @@
+import cv2
 import networkx as nx
 import numpy as np
 import torch
 from scipy.ndimage import binary_erosion, label
-from scipy.spatial import ConvexHull, distance_matrix
+from scipy.spatial import ConvexHull
 from scipy.spatial.distance import cdist
 from skimage.morphology import skeletonize
 from ultralytics.engine.results import Results
@@ -84,55 +85,76 @@ def get_centerline(mask: None | np.ndarray) -> None | np.ndarray:
     if mask is None:
         return None
 
-    mask = mask.copy()
-    mask = (mask > 0).astype(np.uint8)
+    # Limit thinning to the occupied rectangle, then translate the path back to the photo.
+    mask = mask > 0
+    rows = np.flatnonzero(mask.any(axis=1))
+    if len(rows) == 0:
+        return None
+    cols = np.flatnonzero(mask.any(axis=0))
+    skeleton = skeletonize(mask[rows[0] : rows[-1] + 1, cols[0] : cols[-1] + 1])
 
-    # Skeletonize
-    skeleton = skeletonize(mask).astype(np.uint8)
-
-    # Build graph from skeleton pixels
+    # The graph is undirected. Only add edges to pixels later in row-major order.
     G = nx.Graph()
     ys, xs = np.where(skeleton)
-    for y, x in zip(ys, xs):
-        for dy in [-1, 0, 1]:
-            for dx in [-1, 0, 1]:
-                if dy == 0 and dx == 0:
-                    continue
-                ny, nx_ = y + dy, x + dx
-                if 0 <= ny < skeleton.shape[0] and 0 <= nx_ < skeleton.shape[1]:
-                    if skeleton[ny, nx_]:
-                        G.add_edge((y, x), (ny, nx_))
+    for y, x in zip(ys.tolist(), xs.tolist()):
+        for dy, dx in [(0, 1), (1, -1), (1, 0), (1, 1)]:
+            ny, nx_ = y + dy, x + dx
+            if ny < skeleton.shape[0] and 0 <= nx_ < skeleton.shape[1] and skeleton[ny, nx_]:
+                G.add_edge((y, x), (ny, nx_))
 
     # Find endpoints (degree == 1)
     endpoints = [n for n in G.nodes if G.degree[n] == 1]
 
-    # Longest path between endpoints (head ↔ tail)
-    max_path = []
-    for i in range(len(endpoints)):
-        for j in range(i + 1, len(endpoints)):
-            try:
-                path = nx.shortest_path(G, endpoints[i], endpoints[j])
-                if len(path) > len(max_path):
-                    max_path = path
-            except nx.NetworkXNoPath:
-                pass
+    # One search per endpoint gives distances to every reachable endpoint.
+    best_pair = None
+    max_distance = 0
+    for i, source in enumerate(endpoints[:-1]):
+        distances = nx.single_source_shortest_path_length(G, source)
+        for target in endpoints[i + 1 :]:
+            distance = distances.get(target, 0)
+            if distance > max_distance:
+                max_distance = distance
+                best_pair = source, target
 
-    if len(max_path) == 0:
+    if best_pair is None:
         return None
 
-    return np.array(max_path)
+    # Use the same bidirectional search to resolve ties between equally short paths.
+    return np.array(nx.shortest_path(G, *best_pair)) + [rows[0], cols[0]]
+
+
+def _mask_hull(mask: np.ndarray, *, row_order: bool = False) -> np.ndarray:
+    # Only the external contours can contribute vertices to the convex hull.
+    binary = np.ascontiguousarray(mask, dtype=bool).view(np.uint8)
+    contours, _ = cv2.findContours(binary, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_NONE)
+    if not contours:
+        return np.empty((0, 2), dtype=int)
+    # OpenCV gives (x, y). Put the pixels back in (row, column) order as in argwhere.
+    points = np.unique(np.concatenate(contours)[:, 0, ::-1], axis=0).astype(int)
+    if len(points) <= 2:
+        return points
+
+    # A straight line has two extremes but no 2D hull.
+    y, x = (points - points[0]).T
+    if np.all(y * x[-1] == x * y[-1]):
+        return points[[0, -1]]
+
+    vertices = ConvexHull(points).vertices
+    if row_order:
+        # Preserve argwhere's tie breaking when comparing two masks.
+        vertices = np.sort(vertices)
+    return points[vertices]
 
 
 def longest_distance_one_mask(mask: None | np.ndarray) -> None | np.ndarray:
     if mask is None:
         return None
 
-    pts = np.argwhere(mask)
-    if len(pts) < 2:
+    hull = _mask_hull(mask)
+    if len(hull) < 2:
         return None
 
-    hull = pts[ConvexHull(pts).vertices]
-    i, j = max_coords(distance_matrix(hull, hull))
+    i, j = max_coords(cdist(hull, hull))
 
     return np.array((hull[i], hull[j]))
 
@@ -141,8 +163,8 @@ def longest_distance_two_masks(mask1: None | np.ndarray, mask2: None | np.ndarra
     if mask1 is None or mask2 is None:
         return None
 
-    b1 = np.argwhere(boundary(mask1))
-    b2 = np.argwhere(boundary(mask2))
+    b1 = _mask_hull(mask1, row_order=True)
+    b2 = _mask_hull(mask2, row_order=True)
 
     if len(b1) == 0 or len(b2) == 0:
         return None
