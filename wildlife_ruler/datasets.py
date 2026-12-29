@@ -28,7 +28,13 @@ class SeaHorses(Dataset_Folder):
 
     @classmethod
     def _download(cls) -> None:
-        gdown.download_folder(id=cls.google_drive_id, output=".", resume=True)
+        gdown.download_folder(
+            id=cls.google_drive_id,
+            output=".",
+            resume=True,
+            timeout=60,
+            retries=5,
+        )
 
     @classmethod
     def _extract(cls) -> None:
