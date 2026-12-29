@@ -32,8 +32,11 @@ def boundary(mask: np.ndarray) -> np.ndarray:
 
 
 def filter_small_components(labeled, min_area):
-    labels, areas = np.unique(labeled, return_counts=True)
-    keep = labels[(labels != 0) & (areas >= min_area)]
+    labels = np.unique(labeled)
+    labels = labels[labels != 0]
+
+    areas = {l: np.sum(labeled == l) for l in labels}
+    keep = [l for l in labels if areas[l] >= min_area]
 
     out = np.zeros_like(labeled)
     for new_label, old_label in enumerate(keep, start=1):
@@ -67,8 +70,7 @@ def fill_mask_axis_1(mask, tol_ratio=0.25, min_area=100):
 
     border_diff = np.min(np.array(col_max) - np.array(col_min))
 
-    # Without a shared row the gap is infinite and there is nothing to fill.
-    if not np.isfinite(border_diff) or border_diff < 0:
+    if border_diff < 0 or not np.isfinite(border_diff):
         return mask
 
     filled = mask.copy()
