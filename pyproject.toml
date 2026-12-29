@@ -17,6 +17,8 @@ dependencies = [
     "scikit-image",
     "scipy",
     "torch",
+    "torchvision",
+    "transformers>=5",
     "ultralytics",
     "wildlife-datasets",
 ]
