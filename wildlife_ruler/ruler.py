@@ -1,32 +1,15 @@
+from __future__ import annotations
+
 from dataclasses import dataclass
 
 import numpy as np
+import onnx
 import onnxruntime as ort
 from huggingface_hub import hf_hub_download
+from onnxruntime.capi.onnxruntime_pybind11_state import InvalidArgument
 from PIL import Image
 
-
-# ---- Utility Function ----
-def outward_cumsum(initial_point, line_direction, directions, n):
-    left_directions = directions[n < 0][::-1]
-    right_directions = directions[n >= 0]
-
-    left_increments = -np.expand_dims(left_directions, axis=1) * line_direction
-    right_increments = np.expand_dims(right_directions, axis=1) * line_direction
-
-    zero = np.zeros((1, 2), dtype=initial_point.dtype)
-    left_cumulative = np.cumsum(np.vstack([zero, left_increments]), axis=0)
-    right_cumulative = np.cumsum(np.vstack([zero, right_increments]), axis=0)
-
-    left_points = initial_point + left_cumulative
-    right_points = initial_point + right_cumulative
-
-    extended_points = np.vstack([left_points[::-1], right_points[1:]])
-    return extended_points
-
-
-def rescale_to_original(pixel_array, left, top, scale):
-    return (pixel_array - np.array([left, top])) / scale
+IMAGE_SIZE = 768
 
 
 @dataclass
@@ -38,73 +21,170 @@ class Ruler:
     direction: np.ndarray
     pixels_per_cm: float
 
+    @classmethod
+    def not_found(cls) -> Ruler:
+        return cls(
+            origin=np.full(2, np.nan),
+            spacing=np.nan,
+            ratio=np.nan,
+            points=np.zeros((0, 2)),
+            direction=np.full(2, np.nan),
+            pixels_per_cm=np.nan,
+        )
+
 
 class RulerNet:
     def __init__(self) -> None:
         model_path = hf_hub_download(repo_id="ymp5078/RulerNet", filename="model.onnx")
-        self.ort_session = ort.InferenceSession(model_path, providers=["CPUExecutionProvider"])
+        self.session = ort.InferenceSession(model_path, providers=["CPUExecutionProvider"])
 
-    def preprocess(self, image_pil: Image.Image, infer_image_size: int = 768) -> tuple[np.ndarray, int, int, float]:
-        image = np.array(image_pil).astype(np.float32) / 255.0
-        if image.ndim == 2:
-            image = np.stack([image] * 3, axis=-1)
-        elif image.shape[2] == 4:
-            image = image[:, :, :3]
+    def preprocess(self, image: Image.Image) -> tuple[np.ndarray, np.ndarray, float]:
+        w, h = image.size
+        scale = min(IMAGE_SIZE / w, IMAGE_SIZE / h)
+        new_w = int(w * scale)
+        new_h = int(h * scale)
+        left = (IMAGE_SIZE - new_w) // 2
+        top = (IMAGE_SIZE - new_h) // 2
 
-        resized = np.zeros((infer_image_size, infer_image_size, 3), dtype=np.float32)
-        h, w = image.shape[:2]
-        scale = min(infer_image_size / w, infer_image_size / h)
-        new_w, new_h = int(w * scale), int(h * scale)
-        image_resized = np.array(Image.fromarray((image * 255).astype(np.uint8)).resize((new_w, new_h))).astype(np.float32) / 255.0
-        top = (infer_image_size - new_h) // 2
-        left = (infer_image_size - new_w) // 2
-        resized[top : top + new_h, left : left + new_w] = image_resized
+        resized = np.array(image.resize((new_w, new_h)), dtype=np.float32) / 255
+        padded = np.zeros((IMAGE_SIZE, IMAGE_SIZE, 3), dtype=np.float32)
+        padded[top : top + new_h, left : left + new_w] = resized
+        tensor = np.transpose(padded, (2, 0, 1))[np.newaxis]
+        return tensor, np.array([left, top]), scale
 
-        input_tensor = np.transpose(resized, (2, 0, 1))[np.newaxis, ...].copy()
-        return input_tensor, left, top, scale
+    def predict(self, image: Image.Image) -> Ruler:
+        tensor, padding, scale = self.preprocess(image)
+        try:
+            origin, spacing, ratio, direction, points_info = self.session.run(None, {"input": tensor})
+        except InvalidArgument:
+            # The model fails when it detects no marks.
+            return Ruler.not_found()
+        origin = origin[0, 0]
+        spacing = float(spacing[0, 0])
+        ratio = float(ratio[0, 0])
+        direction = direction[0]
+        n_marks = int(points_info[0, 0])
+        if spacing <= 0:
+            return Ruler.not_found()
 
-    def predict(self, image_pil: Image.Image, infer_image_size: int = 768) -> Ruler:
-        image_tensor, left, top, scale = self.preprocess(image_pil, infer_image_size)
+        min_xy = points_info[0, 1:3]
+        max_xy = points_info[0, 3:5]
+        n = np.arange(-n_marks, n_marks + 2)
+        offsets = mark_offsets(n, spacing, ratio)
+        points = origin + offsets[:, np.newaxis] * direction
+        inside = np.all((points >= min_xy) & (points <= max_xy), axis=1)
+        points = (points[inside] - padding) / scale
+        if len(points) < 2:
+            return Ruler.not_found()
 
-        # Get Model Results
-        ort_inputs = {"input": image_tensor}
-        ort_outs = self.ort_session.run(None, ort_inputs)
+        gaps = np.linalg.norm(np.diff(points, axis=0), axis=1)
+        return Ruler(
+            origin=(origin - padding) / scale,
+            spacing=spacing / scale,
+            ratio=ratio,
+            points=points,
+            direction=direction,
+            pixels_per_cm=float(np.median(gaps)),
+        )
 
-        left_point_2d_reconstructed = ort_outs[0][0]  # shape: (2,)
-        dist = ort_outs[1][0][0]  # scalar
-        ratio = ort_outs[2][0][0]  # scalar
-        direction = ort_outs[3][0]  # shape: (2,)
-        perpendicular_direction = (
-            -ort_outs[3][0][1],
-            ort_outs[3][0][0],
-        )  # shape: (2,)
-        points_info = ort_outs[4][0]
 
-        min_x, min_y, max_x, max_y = points_info[1:].tolist()
-        num_points = int(points_info[0])
+class RulerNetGrid(RulerNet):
+    marks_name = "/GatherND_2_output_0"
 
-        n = np.arange(-num_points, num_points + 1)
-        directions = (ratio**n) * dist
+    def __init__(self, line_tol: float = 5, grid_tol: float = 0.2, min_marks: int = 4, min_share: float = 0.6) -> None:
+        self.line_tol = line_tol
+        self.grid_tol = grid_tol
+        self.min_marks = min_marks
+        self.min_share = min_share
 
-        extended_points = outward_cumsum(left_point_2d_reconstructed, direction, directions, n)
+        # The detected marks are not a standard output of the model.
+        model_path = hf_hub_download(repo_id="ymp5078/RulerNet", filename="model.onnx")
+        model = onnx.load(model_path)
+        model.graph.output.append(onnx.ValueInfoProto(name=self.marks_name))
+        self.session = ort.InferenceSession(model.SerializeToString(), providers=["CPUExecutionProvider"])
 
-        within_bounds = (extended_points[:, 0] >= min_x) & (extended_points[:, 0] <= max_x) & (extended_points[:, 1] >= min_y) & (extended_points[:, 1] <= max_y)
-        best_generated_points = extended_points[within_bounds]
+    def detect_marks(self, tensor: np.ndarray) -> np.ndarray:
+        try:
+            return self.session.run([self.marks_name], {"input": tensor})[0].astype(np.float64)
+        except InvalidArgument:
+            return np.zeros((0, 2))
 
-        # Convert points to original image pixels
-        best_generated_points = rescale_to_original(best_generated_points, left, top, scale)
+    def predict(self, image: Image.Image) -> Ruler:
+        tensor, padding, scale = self.preprocess(image)
+        marks = self.detect_marks(tensor)
+        n_detected = len(marks)
+        if n_detected < self.min_marks:
+            return Ruler.not_found()
+        marks = marks[find_line(marks, self.line_tol)]
+        if len(marks) < self.min_marks:
+            return Ruler.not_found()
 
-        if len(best_generated_points) > 1:
-            diffs = np.linalg.norm(best_generated_points[:-1] - best_generated_points[1:], axis=1)
-            pred_pix_cm = np.nanmedian(diffs)
-        else:
-            pred_pix_cm = 0.0
+        center = marks.mean(axis=0)
+        direction = np.linalg.svd(marks - center)[2][0]
+        positions = (marks - center) @ direction
+        order = np.argsort(positions)
+        marks = marks[order]
+        positions = positions[order]
+
+        numbers, inliers = find_grid(positions, self.grid_tol)
+        if inliers.sum() < max(self.min_marks, self.min_share * n_detected):
+            return Ruler.not_found()
+        spacing, start = np.polyfit(numbers[inliers], positions[inliers], 1)
 
         return Ruler(
-            origin=rescale_to_original(left_point_2d_reconstructed, left, top, scale)[0],
-            spacing=dist / scale,
-            ratio=ratio,
-            points=best_generated_points,
+            origin=(center + start * direction - padding) / scale,
+            spacing=spacing / scale,
+            ratio=1.0,
+            points=(marks[inliers] - padding) / scale,
             direction=direction,
-            pixels_per_cm=pred_pix_cm,
+            pixels_per_cm=spacing / scale,
         )
+
+
+def mark_offsets(n: np.ndarray, spacing: float, ratio: float) -> np.ndarray:
+    if ratio == 1:
+        return spacing * n
+    return spacing * (ratio**n - 1) / (ratio - 1)
+
+
+def find_line(marks: np.ndarray, tol: float) -> np.ndarray:
+    best = np.zeros(len(marks), dtype=bool)
+    for i in range(len(marks)):
+        for j in range(i + 1, len(marks)):
+            direction = marks[j] - marks[i]
+            norm = np.linalg.norm(direction)
+            if norm == 0:
+                continue
+            normal = np.array([-direction[1], direction[0]]) / norm
+            inliers = np.abs((marks - marks[i]) @ normal) <= tol
+            if inliers.sum() > best.sum():
+                best = inliers
+    return best
+
+
+def find_grid(positions: np.ndarray, tol: float) -> tuple[np.ndarray, np.ndarray]:
+    typical_gap = np.median(np.diff(positions))
+    best_key = (0, 0)
+    best_numbers = np.zeros(len(positions))
+    best_inliers = np.zeros(len(positions), dtype=bool)
+    if typical_gap <= 0:
+        return best_numbers, best_inliers
+    for i in range(len(positions)):
+        for j in range(i + 1, len(positions)):
+            distance = positions[j] - positions[i]
+            count = round(distance / typical_gap)
+            if count == 0:
+                continue
+            spacing = distance / count
+            if abs(spacing / typical_gap - 1) > 0.2:
+                continue
+            exact = (positions - positions[i]) / spacing
+            numbers = np.round(exact)
+            errors = np.abs(exact - numbers)
+            inliers = errors <= tol
+            key = (inliers.sum(), -errors[inliers].mean())
+            if key > best_key:
+                best_key = key
+                best_numbers = numbers
+                best_inliers = inliers
+    return best_numbers, best_inliers
