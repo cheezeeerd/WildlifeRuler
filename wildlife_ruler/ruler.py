@@ -149,6 +149,8 @@ class RulerNetGrid(RulerNet):
 
 class LaserPoints:
     def __init__(self, distance_cm: float, min_score: float = 3, min_ratio: float = 1.3) -> None:
+        if not np.isfinite(distance_cm) or distance_cm <= 0:
+            raise ValueError("distance_cm must be positive and finite.")
         self.distance_cm = distance_cm
         self.min_score = min_score
         self.min_ratio = min_ratio
