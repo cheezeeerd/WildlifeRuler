@@ -1,0 +1,27 @@
+[build-system]
+requires = ["setuptools>=61.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "wildlife-ruler"
+version = "0.1.0"
+description = "Measuring animals in photos which contain a ruler."
+requires-python = ">=3.10"
+dependencies = [
+    "networkx",
+    "numpy",
+    "onnxruntime",
+    "opencv-python",
+    "Pillow",
+    "scikit-image",
+    "scipy",
+    "torch",
+    "ultralytics",
+    "wildlife-datasets",
+]
+
+[project.urls]
+"Homepage" = "https://github.com/ahrendsen/WildlifeRuler"
+
+[tool.setuptools.packages.find]
+include = ["wildlife_ruler*"]
