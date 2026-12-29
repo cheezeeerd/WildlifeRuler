@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+import cv2
 import numpy as np
 import onnx
 import onnxruntime as ort
@@ -138,6 +139,50 @@ class RulerNetGrid(RulerNet):
             points=(marks[inliers] - padding) / scale,
             direction=direction,
             pixels_per_cm=spacing / scale,
+        )
+
+
+class LaserPoints:
+    def __init__(self, distance_cm: float, min_score: float = 3, min_ratio: float = 1.3) -> None:
+        self.distance_cm = distance_cm
+        self.min_score = min_score
+        self.min_ratio = min_ratio
+
+    def get_scores(self, image: Image.Image) -> np.ndarray:
+        red, green, blue = cv2.split(np.array(image, dtype=np.float32))
+        greenness = green - (red + blue) / 2
+        spots = cv2.GaussianBlur(greenness, (0, 0), 1.5) - cv2.GaussianBlur(greenness, (0, 0), 6)
+        noise = np.sqrt(cv2.GaussianBlur(spots**2, (0, 0), 20)) + 2
+        return spots / noise
+
+    def predict(self, image: Image.Image, mask: None | np.ndarray = None) -> Ruler:
+        scores = self.get_scores(image)
+        if mask is not None:
+            inside = cv2.erode(mask.astype(np.uint8), np.ones((9, 9), np.uint8)) > 0
+            scores[~inside] = -np.inf
+
+        points = []
+        best_scores = []
+        for _ in range(3):
+            y, x = np.unravel_index(scores.argmax(), scores.shape)
+            points.append([x, y])
+            best_scores.append(scores[y, x])
+            cv2.circle(scores, (int(x), int(y)), 14, -np.inf, -1)
+
+        # The two dots must be clearly stronger than any other spot.
+        if best_scores[1] < self.min_score or best_scores[1] < self.min_ratio * best_scores[2]:
+            return Ruler.not_found()
+
+        points = np.array(points[:2], dtype=np.float64)
+        distance = np.linalg.norm(points[1] - points[0])
+        spacing = float(distance / self.distance_cm)
+        return Ruler(
+            origin=points[0],
+            spacing=spacing,
+            ratio=1.0,
+            points=points,
+            direction=(points[1] - points[0]) / distance,
+            pixels_per_cm=spacing,
         )
 
 
