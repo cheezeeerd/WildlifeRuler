@@ -35,6 +35,18 @@ class Ruler:
         )
 
 
+def _to_rgb(image: Image.Image) -> Image.Image:
+    if image.mode.endswith(("A", "a")) or "transparency" in image.info:
+        # Composite onto the same black background as the network padding.
+        if image.mode == "La":
+            image = image.convert("LA")
+        rgba = image.convert("RGBA")
+        background = Image.new("RGB", image.size)
+        background.paste(rgba, mask=rgba)
+        return background
+    return image if image.mode == "RGB" else image.convert("RGB")
+
+
 class RulerNet:
     def __init__(self) -> None:
         model_path = hf_hub_download(repo_id="ymp5078/RulerNet", filename="model.onnx")
@@ -43,12 +55,12 @@ class RulerNet:
     def preprocess(self, image: Image.Image) -> tuple[np.ndarray, np.ndarray, float]:
         w, h = image.size
         scale = min(IMAGE_SIZE / w, IMAGE_SIZE / h)
-        new_w = int(w * scale)
-        new_h = int(h * scale)
+        new_w = max(1, int(w * scale))
+        new_h = max(1, int(h * scale))
         left = (IMAGE_SIZE - new_w) // 2
         top = (IMAGE_SIZE - new_h) // 2
 
-        resized = np.array(image.resize((new_w, new_h)), dtype=np.float32) / 255
+        resized = np.array(_to_rgb(image).resize((new_w, new_h)), dtype=np.float32) / 255
         padded = np.zeros((IMAGE_SIZE, IMAGE_SIZE, 3), dtype=np.float32)
         padded[top : top + new_h, left : left + new_w] = resized
         tensor = np.transpose(padded, (2, 0, 1))[np.newaxis]
@@ -154,7 +166,7 @@ class LaserPoints:
         self.min_ratio = min_ratio
 
     def get_scores(self, image: Image.Image) -> np.ndarray:
-        red, green, blue = cv2.split(np.array(image, dtype=np.float32))
+        red, green, blue = cv2.split(np.array(_to_rgb(image), dtype=np.float32))
         greenness = green - (red + blue) / 2
         spots = cv2.GaussianBlur(greenness, (0, 0), 1.5) - cv2.GaussianBlur(greenness, (0, 0), 6)
         noise = np.sqrt(cv2.GaussianBlur(spots**2, (0, 0), 20)) + 2
