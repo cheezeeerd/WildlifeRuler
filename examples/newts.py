@@ -6,6 +6,7 @@ Created on Mon Feb 23 14:43:14 2026
 
 import os
 
+import pandas as pd
 from ultralytics import YOLO
 from wildlife_datasets.datasets import NewtsKent
 
@@ -19,26 +20,27 @@ n_test = 10
 model_path = os.path.join("weights", "newt-detector.pt")
 
 model = YOLO(model_path)
-dataset = NewtsKent(root, load_label=True)
+dataset = NewtsKent(root)
 
 dataset.set_absolute_paths()
 
-metadata = dataset.metadata[:n_test].copy()
-metadata[
-    [
-        "rulerOrigin",
-        "pixelToCm",
-        "progressionRatio",
-        "rulerPoints",
-        "rulerDirection",
-    ]
-] = metadata.apply(
-    lambda x: RulerInference.infer_and_draw(x["path"], 768),
-    result_type="expand",
-    axis="columns",
-)
+metadata = dataset.metadata[:n_test].reset_index(drop=True)
 
-results = model.predict(metadata["path"].tolist(), batch=10)
-metadata["lengthMeasurePoints"] = [FindMeasureKeypoints.get_point_sequence(result) for result in results]
-metadata["length"] = metadata.apply(measureLength.measure_animal, axis="columns")
+rows = []
+for i in range(len(metadata)):
+    image = dataset.get_image(i)
+    origin, pixel_to_cm, ratio, points, direction = RulerInference.infer_and_draw(image, 768)
+    result = model.predict(image)[0]
+    row = {
+        "rulerOrigin": origin,
+        "pixelToCm": pixel_to_cm,
+        "progressionRatio": ratio,
+        "rulerPoints": points,
+        "rulerDirection": direction,
+        "lengthMeasurePoints": FindMeasureKeypoints.get_point_sequence(result),
+    }
+    row["length"] = measureLength.measure_animal(row)
+    rows.append(row)
+
+metadata = metadata.join(pd.DataFrame(rows))
 metadata.to_csv("results.csv", index=False)

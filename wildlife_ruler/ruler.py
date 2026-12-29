@@ -1,5 +1,3 @@
-import os
-
 import numpy as np
 import onnxruntime as ort
 from huggingface_hub import hf_hub_download
@@ -35,8 +33,9 @@ def rescale_to_original(pixel_array, left, top, scale):
 
 
 # ---- Main Inference and Drawing ----
-def infer_and_draw(image_path, infer_image_size=768):
-    image_pil = Image.open(image_path)
+def infer_and_draw(
+    image_pil: Image.Image, infer_image_size: int = 768
+) -> tuple[np.ndarray, float, float, np.ndarray, np.ndarray]:
     image = np.array(image_pil).astype(np.float32) / 255.0
     if image.ndim == 2:
         image = np.stack([image] * 3, axis=-1)
@@ -98,21 +97,3 @@ def infer_and_draw(image_path, infer_image_size=768):
         best_generated_points,
         direction,
     )
-
-
-if __name__ == "__main__":
-    imagePath = os.path.join(
-        "C:\\\\",
-        "home",
-        "programming",
-        "neuralNewtwork",
-        "datasets",
-        "crestedNewt",
-        "cloaca_set1",
-        "val",
-        "male",
-        "2024",
-        "IMG_5299_M2138.JPG",
-    )
-
-    origin_point, conversion, ratio, points, direction = infer_and_draw(imagePath, 768)
