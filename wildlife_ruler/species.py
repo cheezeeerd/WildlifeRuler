@@ -1,7 +1,7 @@
 import os
 import numpy as np
 from wildlife_datasets import datasets
-from ..measure.centerline import best_mask_for_class, get_centerline, fill_mask_axis_1, longest_distance_one_mask, longest_distance_two_masks
+from .centerline import best_mask_for_class, get_centerline, fill_mask_axis_1, longest_distance_one_mask, longest_distance_two_masks
 
 
 # TODO: move it

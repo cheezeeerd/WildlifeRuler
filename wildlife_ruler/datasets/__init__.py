@@ -1,1 +1,1 @@
-from .datasets import Fish, Newts, SeaHorses, Snakes
+from ..species import Fish, Newts, SeaHorses, Snakes
