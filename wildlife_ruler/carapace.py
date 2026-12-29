@@ -1,6 +1,8 @@
+import cv2
 import numpy as np
+from scipy.spatial.distance import cdist
 
-from .centerline import longest_distance_one_mask
+from .centerline import boundary
 
 
 def is_near_edge(mask: np.ndarray, margin: int) -> bool:
@@ -22,41 +24,45 @@ def get_height_range(along: np.ndarray, heights: np.ndarray, position: float) ->
     return selected.min(), selected.max()
 
 
-# The tail is at the narrower end of the carapace.
-def find_tail(points: np.ndarray, end1: np.ndarray, end2: np.ndarray) -> np.ndarray:
-    direction, up = get_axes(end1, end2)
-    along = (points - end1) @ direction
-    heights = (points - end1) @ up
-    length = np.linalg.norm(end2 - end1)
-    low1, high1 = get_height_range(along, heights, 0.1 * length)
-    low2, high2 = get_height_range(along, heights, 0.9 * length)
-    if high1 - low1 < high2 - low2:
-        return end1
-    return end2
+def get_mask_points(mask: np.ndarray) -> np.ndarray:
+    return np.argwhere(mask)[:, ::-1].astype(np.float64)
+
+
+def get_farthest_point(points: np.ndarray, point: np.ndarray) -> np.ndarray:
+    distances = np.linalg.norm(points - point, axis=1)
+    return points[distances.argmax()]
+
+
+# The front is the top of the neck. The top is relative to the axis of the turtle.
+def find_front(edge: np.ndarray, head: np.ndarray) -> np.ndarray:
+    head_points = get_mask_points(head).astype(np.float32)
+    corners = cv2.boxPoints(cv2.minAreaRect(head_points))
+    candidates = edge[cdist(corners, edge).argmin(axis=1)]
+    neck = candidates.mean(axis=0)
+    tail = get_farthest_point(edge, neck)
+    _, up = get_axes(tail, neck)
+    return candidates[(candidates @ up).argmax()]
 
 
 # Position is 0 at the top of the carapace and 0.5 in its middle. The top is the upper side in the photo.
-def get_back_curve(carapace: np.ndarray, position: float = 0.1, front_margin: float = 0.05, n_points: int = 400) -> None | np.ndarray:
-    ends = longest_distance_one_mask(carapace)
-    if ends is None:
+def get_back_curve(carapace: np.ndarray, head: np.ndarray, position: float = 0.1, max_tilt: float = 45, n_points: int = 400) -> None | np.ndarray:
+    # All points are (x, y).
+    edge = get_mask_points(boundary(carapace))
+    front = find_front(edge, head)
+    tail = get_farthest_point(edge, front)
+    direction, up = get_axes(tail, front)
+
+    # The upper side is not clear when the turtle is close to vertical.
+    tilt = np.degrees(np.arctan2(abs(direction[1]), abs(direction[0])))
+    if tilt > max_tilt:
         return None
 
-    # All points are (x, y).
-    points = np.argwhere(carapace)[:, ::-1].astype(np.float64)
-    end1, end2 = ends[:, ::-1].astype(np.float64)
-    tail = find_tail(points, end1, end2)
-    direction, up = get_axes(tail, points.mean(axis=0))
-    along = (points - tail) @ direction
-    heights = (points - tail) @ up
-
-    low, high = get_height_range(along, heights, (1 - front_margin) * along.max())
-    front_height = high - position * (high - low)
-    front_along = along[np.abs(heights - front_height) < 1.5].max()
-    front = tail + front_along * direction + front_height * up
-
-    low, high = get_height_range(along, heights, front_along / 2)
+    along = (edge - tail) @ direction
+    heights = (edge - tail) @ up
+    half_length = np.linalg.norm(front - tail) / 2
+    low, high = get_height_range(along, heights, half_length)
     middle_height = high - position * (high - low)
-    middle = tail + front_along / 2 * direction + middle_height * up
+    middle = tail + half_length * direction + middle_height * up
 
     # Quadratic Bezier curve passing through the front, middle and tail.
     control = 2 * middle - (front + tail) / 2

@@ -38,8 +38,8 @@ class MethodSAM3(MaskCacheMixin, Method):
     def centerline_from_mask(self, mask: np.ndarray) -> None | np.ndarray:
         pass
 
-    def _get_masks(self, image: Image.Image) -> list[np.ndarray]:
-        inputs = self.processor(images=image, text=self.prompt, return_tensors="pt")
+    def _get_masks(self, image: Image.Image, prompt: str) -> list[np.ndarray]:
+        inputs = self.processor(images=image, text=prompt, return_tensors="pt")
         inputs = inputs.to(self.model.device, dtype=self.model.dtype)
         with torch.inference_mode():
             outputs = self.model(**inputs)
@@ -53,13 +53,16 @@ class MethodSAM3(MaskCacheMixin, Method):
                 masks.append(m)
         return masks
 
-    def compute_mask(self, image: Image.Image) -> None | np.ndarray:
-        masks = self._get_masks(image)
+    def _get_best_mask(self, image: Image.Image, prompt: str) -> None | np.ndarray:
+        masks = self._get_masks(image, prompt)
         if len(masks) == 0:
             return None
         elif len(masks) > 1:
             print("Image has too many masks. Taking only the one with the highest score.")
         return masks[0]
+
+    def compute_mask(self, image: Image.Image) -> None | np.ndarray:
+        return self._get_best_mask(image, self.prompt)
 
     def extract_centerline(self, image: Image.Image, image_id: None | str = None) -> None | np.ndarray:
         mask = self.extract_mask(image, image_id)
@@ -85,17 +88,47 @@ class Skeleton(MethodSAM3):
 
 
 class TurtleCarapace(MethodSAM3):
-    def __init__(self, *args, prompt: str = "shell", threshold: float = 0.3, position: float = 0.1, edge_margin: float = 0.01, **kwargs) -> None:
+    def __init__(
+        self,
+        *args,
+        prompt: str = "shell",
+        prompt_head: str = "head",
+        threshold: float = 0.3,
+        position: float = 0.1,
+        edge_margin: float = 0.01,
+        max_tilt: float = 45,
+        **kwargs,
+    ) -> None:
         super().__init__(*args, prompt=prompt, threshold=threshold, **kwargs)
+        self.prompt_head = prompt_head
         self.position = position
         self.edge_margin = edge_margin
+        self.max_tilt = max_tilt
+
+    def cache_config(self) -> dict:
+        config = super().cache_config()
+        config["prompt_head"] = self.prompt_head
+        return config
+
+    # The mask has shape (2, height, width) with the carapace first and the head second. The head is empty if not found.
+    def compute_mask(self, image: Image.Image) -> None | np.ndarray:
+        carapace = self._get_best_mask(image, self.prompt)
+        if carapace is None:
+            return None
+        head = self._get_best_mask(image, self.prompt_head)
+        if head is None:
+            head = np.zeros_like(carapace)
+        return np.stack([carapace, head])
 
     def centerline_from_mask(self, mask: np.ndarray) -> None | np.ndarray:
-        # A carapace close to the edge of the photo may be cut off.
-        margin = int(self.edge_margin * max(mask.shape))
-        if is_near_edge(mask, margin):
+        carapace, head = mask
+        if not head.any():
             return None
-        return get_back_curve(mask, self.position)
+        # A carapace close to the edge of the photo may be cut off.
+        margin = int(self.edge_margin * max(carapace.shape))
+        if is_near_edge(carapace, margin):
+            return None
+        return get_back_curve(carapace, head, self.position, self.max_tilt)
 
 
 class HeadToCloaca(MaskCacheMixin, Method):
