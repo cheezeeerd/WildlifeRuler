@@ -1,11 +1,11 @@
 import os
 import numpy as np
 import onnxruntime as ort
+from huggingface_hub import hf_hub_download
 from PIL import Image, ImageDraw
 
 
-# Download the private model.onnx file
-model_path = "./weights/model.onnx"
+model_path = hf_hub_download(repo_id="ymp5078/RulerNet", filename="model.onnx")
 
 # ---- Load ONNX Model ----
 ort_session = ort.InferenceSession(

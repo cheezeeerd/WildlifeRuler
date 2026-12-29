@@ -8,6 +8,7 @@ version = "0.1.0"
 description = "Measuring animals in photos which contain a ruler."
 requires-python = ">=3.10"
 dependencies = [
+    "huggingface_hub",
     "networkx",
     "numpy",
     "onnxruntime",
