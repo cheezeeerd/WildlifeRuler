@@ -1,5 +1,6 @@
 import os
 
+import gdown
 import pandas as pd
 from wildlife_datasets.datasets import Dataset_Folder, DownloadURL
 
@@ -20,3 +21,19 @@ class BarraRulerDataset445(DownloadURL, Dataset_Folder):
         files = df["path"].apply(os.path.basename)
         df["pixels_per_cm"] = 10 * files.map(scales["pixels_per_mm"])
         return df
+
+
+class SeaHorses(Dataset_Folder):
+    google_drive_id = "1Quyg3B5Bnjihai7BYGBIqhAtz1nCV5dX"
+
+    @classmethod
+    def _download(cls) -> None:
+        gdown.download_folder(id=cls.google_drive_id, output=".", resume=True)
+
+    @classmethod
+    def _extract(cls) -> None:
+        pass
+
+    def modify_metadata(self, df: pd.DataFrame) -> pd.DataFrame:
+        names = df["path"].apply(lambda x: os.path.splitext(os.path.basename(x))[0])
+        return df[names.str.endswith("A")].reset_index(drop=True)
