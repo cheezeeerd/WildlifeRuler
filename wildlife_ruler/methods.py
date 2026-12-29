@@ -1,17 +1,11 @@
 from abc import ABC, abstractmethod
 
-import cv2
 import numpy as np
 import torch
 from PIL import Image
 from ultralytics import YOLO
 
 from .centerline import best_mask_for_class, fill_mask_axis_1, get_centerline, longest_distance_one_mask, longest_distance_two_masks
-
-
-# TODO: move it
-def resize_mask(mask: np.ndarray, new_shape: tuple[int, int]) -> np.ndarray:
-    return cv2.resize(mask.astype(np.uint8), (new_shape[1], new_shape[0]), interpolation=cv2.INTER_NEAREST).astype(bool)
 
 
 class Method(ABC):
@@ -39,7 +33,8 @@ class MethodSAM3(Method):
         results = self.processor.post_process_instance_segmentation(outputs, threshold=0.5, mask_threshold=0.5, target_sizes=[(image.height, image.width)])[0]
 
         masks = []
-        for m in results["masks"]:
+        order = results["scores"].argsort(descending=True)
+        for m in results["masks"][order]:
             m = m.cpu().numpy().astype(bool)
             if m.sum() > self.min_area:
                 masks.append(m)
@@ -50,7 +45,7 @@ class MethodSAM3(Method):
         if len(masks) == 0:
             return None
         elif len(masks) > 1:
-            print("Image has too many masks. Taking only the first one.")
+            print("Image has too many masks. Taking only the one with the highest score.")
         return self._extract_centerline(masks[0])
 
 
@@ -75,14 +70,11 @@ class HeadToCloaca(Method):
         self.model = model
 
     def extract_centerline(self, image: Image.Image) -> None | np.ndarray:
-        result = self.model.predict(image)[0]
+        result = self.model.predict(image, retina_masks=True)[0]
 
         mask_head = best_mask_for_class(result, [0])
         mask_cloaca = best_mask_for_class(result, [2, 3])
         if mask_head is None or mask_cloaca is None:
             return None
-
-        mask_head = resize_mask(mask_head, result.orig_shape)
-        mask_cloaca = resize_mask(mask_cloaca, result.orig_shape)
 
         return longest_distance_two_masks(mask_head, mask_cloaca)
