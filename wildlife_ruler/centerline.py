@@ -70,7 +70,7 @@ def fill_mask_axis_1(mask, tol_ratio=0.25, min_area=100):
 
     border_diff = np.min(np.array(col_max) - np.array(col_min))
 
-    if border_diff < 0:
+    if border_diff < 0 or not np.isfinite(border_diff):
         return mask
 
     filled = mask.copy()
