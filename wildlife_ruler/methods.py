@@ -1,19 +1,17 @@
 from abc import ABC, abstractmethod
+
 import cv2
 import numpy as np
 import torch
 from PIL import Image
 from ultralytics import YOLO
-from .centerline import best_mask_for_class, get_centerline, fill_mask_axis_1, longest_distance_one_mask, longest_distance_two_masks
+
+from .centerline import best_mask_for_class, fill_mask_axis_1, get_centerline, longest_distance_one_mask, longest_distance_two_masks
 
 
 # TODO: move it
 def resize_mask(mask: np.ndarray, new_shape: tuple[int, int]) -> np.ndarray:
-    return cv2.resize(
-        mask.astype(np.uint8),
-        (new_shape[1], new_shape[0]),
-        interpolation=cv2.INTER_NEAREST
-    ).astype(bool)
+    return cv2.resize(mask.astype(np.uint8), (new_shape[1], new_shape[0]), interpolation=cv2.INTER_NEAREST).astype(bool)
 
 
 class Method(ABC):
@@ -38,12 +36,7 @@ class MethodSAM3(Method):
         inputs = inputs.to(self.model.device, dtype=self.model.dtype)
         with torch.inference_mode():
             outputs = self.model(**inputs)
-        results = self.processor.post_process_instance_segmentation(
-            outputs,
-            threshold=0.5,
-            mask_threshold=0.5,
-            target_sizes=[(image.height, image.width)]
-        )[0]
+        results = self.processor.post_process_instance_segmentation(outputs, threshold=0.5, mask_threshold=0.5, target_sizes=[(image.height, image.width)])[0]
 
         masks = []
         for m in results["masks"]:

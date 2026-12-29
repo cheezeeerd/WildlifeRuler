@@ -1,12 +1,11 @@
-# -*- coding: utf-8 -*-
 """
 Created on Thu Nov 20 16:25:24 2025
 
 @author: karl
 """
 
-import numpy as np
 import cv2 as cv
+import numpy as np
 
 
 def get_point_sequence(result):
@@ -15,7 +14,7 @@ def get_point_sequence(result):
 
     if 0 in result.boxes.cls and ((2 in result.boxes.cls) or (3 in result.boxes.cls)):
         # TODO: fix this
-        # This currently assumes that the head is left nad cloaca right        
+        # This currently assumes that the head is left nad cloaca right
         for entry in result:
             mask_xy = entry.masks.xy[0]
             mom = cv.moments(mask_xy)

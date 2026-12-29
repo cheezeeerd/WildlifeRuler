@@ -1,13 +1,14 @@
-# -*- coding: utf-8 -*-
 """
 Created on Wed Feb 25 13:27:21 2026
 
 @author: karl
 """
-import numpy as np
+
 import copy
 import os
-from PIL import ImageDraw, Image
+
+import numpy as np
+from PIL import Image, ImageDraw
 
 
 def animate_measurement():
@@ -91,26 +92,18 @@ def measure_animal(df_entry):
 
     newDist = copy.deepcopy(cmConversion)
     # If measurement point is less than both the tip and tail.
-    if (
-        measurePoint[lengthIndex] <= tip[lengthIndex]
-        and measurePoint[lengthIndex] <= tail[lengthIndex]
-    ):
+    if measurePoint[lengthIndex] <= tip[lengthIndex] and measurePoint[lengthIndex] <= tail[lengthIndex]:
         # Increase measurePoint to be inside of tip-tail range
-        while (measurePoint[lengthIndex] <= tip[lengthIndex]) and (
-            measurePoint[lengthIndex] <= tail[lengthIndex]
-        ):
+        while (measurePoint[lengthIndex] <= tip[lengthIndex]) and (measurePoint[lengthIndex] <= tail[lengthIndex]):
             step = cmConversion * gpr ** (i)
             measurePoint += step * abs(headCloacaLine)
             newDist = step
             i += abs(np.dot(headCloacaLine, rulerDirection))
     elif (  # The measurement point is greater than both tip and tail
-        measurePoint[lengthIndex] >= tip[lengthIndex]
-        and measurePoint[lengthIndex] >= tail[lengthIndex]
+        measurePoint[lengthIndex] >= tip[lengthIndex] and measurePoint[lengthIndex] >= tail[lengthIndex]
     ):
         # Decrease measurePoint to be inside of tip-tail range
-        while (measurePoint[lengthIndex] >= tip[lengthIndex]) and (
-            measurePoint[lengthIndex] >= tail[lengthIndex]
-        ):
+        while (measurePoint[lengthIndex] >= tip[lengthIndex]) and (measurePoint[lengthIndex] >= tail[lengthIndex]):
             step = cmConversion * gpr ** (i)
             measurePoint += -step * abs(headCloacaLine)
             newDist = step
@@ -123,9 +116,7 @@ def measure_animal(df_entry):
     # Now with measurepoint starting between tip and tail...
     # Measure the distance by incrementally increasing the
     # the measurement point until we're out of the measure range.
-    while (measurePoint[lengthIndex] <= tail[lengthIndex]) or (
-        measurePoint[lengthIndex] <= tip[lengthIndex]
-    ):
+    while (measurePoint[lengthIndex] <= tail[lengthIndex]) or (measurePoint[lengthIndex] <= tip[lengthIndex]):
         step = 0.01 * newDist * gpr ** (i * 0.01)
         lengthMeasure += 0.01
         measurePoint += step * abs(headCloacaLine)
@@ -136,9 +127,7 @@ def measure_animal(df_entry):
     i = 0
     measurePoint = copy.deepcopy(measurementStart)
     # print(f"One direction Length Measure: {lengthMeasure}")
-    while (measurePoint[lengthIndex] >= tip[lengthIndex]) or (
-        measurePoint[lengthIndex] >= tail[lengthIndex]
-    ):
+    while (measurePoint[lengthIndex] >= tip[lengthIndex]) or (measurePoint[lengthIndex] >= tail[lengthIndex]):
         step = 0.01 * newDist * gpr ** (i * 0.01)
         lengthMeasure += 0.01
         measurePoint += -step * abs(headCloacaLine)

@@ -1,9 +1,8 @@
-import cv2
 import networkx as nx
 import numpy as np
 import torch
-from scipy.spatial import ConvexHull, distance_matrix
 from scipy.ndimage import binary_erosion, label
+from scipy.spatial import ConvexHull, distance_matrix
 from scipy.spatial.distance import cdist
 from skimage.morphology import skeletonize
 from ultralytics.engine.results import Results
@@ -30,7 +29,6 @@ def best_mask_for_class(result: Results, class_ids: list[int]) -> None | np.ndar
 def boundary(mask: np.ndarray) -> np.ndarray:
     eroded = binary_erosion(mask)
     return mask & ~eroded
-
 
 
 def filter_small_components(labeled, min_area):
@@ -61,7 +59,7 @@ def fill_mask_axis_1(mask, tol_ratio=0.25, min_area=100):
     idx2 = np.where(mask2)
     if np.mean(idx1[1]) > np.mean(idx2[1]):
         mask1, mask2 = mask2, mask1
-    
+
     col_min = []
     col_max = []
     for i in range(mask.shape[0]):
@@ -71,21 +69,21 @@ def fill_mask_axis_1(mask, tol_ratio=0.25, min_area=100):
         col_max.append(cols2[0] if len(cols2) > 0 else np.inf)
 
     border_diff = np.min(np.array(col_max) - np.array(col_min))
-    
+
     if border_diff < 0:
         return mask
-    
+
     filled = mask.copy()
     for i, (c_min, c_max) in enumerate(zip(col_min, col_max)):
         if c_max - c_min <= (1 + tol_ratio) * border_diff:
-            filled[i, c_min:c_max+1] = True
+            filled[i, c_min : c_max + 1] = True
     return filled
 
 
 def get_centerline(mask: None | np.ndarray) -> None | np.ndarray:
     if mask is None:
         return None
-    
+
     mask = mask.copy()
     mask = (mask > 0).astype(np.uint8)
 
@@ -121,14 +119,14 @@ def get_centerline(mask: None | np.ndarray) -> None | np.ndarray:
 
     if len(max_path) == 0:
         return None
-    
+
     return np.array(max_path)
 
 
 def longest_distance_one_mask(mask: None | np.ndarray) -> None | np.ndarray:
     if mask is None:
         return None
-    
+
     pts = np.argwhere(mask)
     if len(pts) < 2:
         return None
@@ -142,10 +140,10 @@ def longest_distance_one_mask(mask: None | np.ndarray) -> None | np.ndarray:
 def longest_distance_two_masks(mask1: None | np.ndarray, mask2: None | np.ndarray) -> None | np.ndarray:
     if mask1 is None or mask2 is None:
         return None
-    
+
     b1 = np.argwhere(boundary(mask1))
     b2 = np.argwhere(boundary(mask2))
-    
+
     if len(b1) == 0 or len(b2) == 0:
         return None
 

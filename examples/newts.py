@@ -1,17 +1,17 @@
-# -*- coding: utf-8 -*-
 """
 Created on Mon Feb 23 14:43:14 2026
 
 @author: karl
 """
 
+import os
+
+from ultralytics import YOLO
+from wildlife_datasets.datasets import NewtsKent
+
 from wildlife_ruler import ruler as RulerInference
 from wildlife_ruler.legacy import keypoints as FindMeasureKeypoints
 from wildlife_ruler.legacy import measure as measureLength
-import os
-from wildlife_datasets.datasets import NewtsKent
-from ultralytics import YOLO
-
 
 root = "/data/wildlife_datasets/newts_kent"
 n_test = 10

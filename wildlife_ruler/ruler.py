@@ -1,16 +1,14 @@
 import os
+
 import numpy as np
 import onnxruntime as ort
 from huggingface_hub import hf_hub_download
-from PIL import Image, ImageDraw
-
+from PIL import Image
 
 model_path = hf_hub_download(repo_id="ymp5078/RulerNet", filename="model.onnx")
 
 # ---- Load ONNX Model ----
-ort_session = ort.InferenceSession(
-    model_path, providers=["CPUExecutionProvider"]
-)
+ort_session = ort.InferenceSession(model_path, providers=["CPUExecutionProvider"])
 
 
 # ---- Utility Function ----
@@ -19,9 +17,7 @@ def outward_cumsum(initial_point, line_direction, directions, n):
     right_directions = directions[n >= 0]
 
     left_increments = -np.expand_dims(left_directions, axis=1) * line_direction
-    right_increments = (
-        np.expand_dims(right_directions, axis=1) * line_direction
-    )
+    right_increments = np.expand_dims(right_directions, axis=1) * line_direction
 
     zero = np.zeros((1, 2), dtype=initial_point.dtype)
     left_cumulative = np.cumsum(np.vstack([zero, left_increments]), axis=0)
@@ -48,20 +44,11 @@ def infer_and_draw(image_path, infer_image_size=768):
         image = image[:, :, :3]
 
     # Image preprocessing for inference.
-    resized = np.zeros(
-        (infer_image_size, infer_image_size, 3), dtype=np.float32
-    )
+    resized = np.zeros((infer_image_size, infer_image_size, 3), dtype=np.float32)
     h, w = image.shape[:2]
     scale = min(infer_image_size / w, infer_image_size / h)
     new_w, new_h = int(w * scale), int(h * scale)
-    image_resized = (
-        np.array(
-            Image.fromarray((image * 255).astype(np.uint8)).resize(
-                (new_w, new_h)
-            )
-        ).astype(np.float32)
-        / 255.0
-    )
+    image_resized = np.array(Image.fromarray((image * 255).astype(np.uint8)).resize((new_w, new_h))).astype(np.float32) / 255.0
     top = (infer_image_size - new_h) // 2
     left = (infer_image_size - new_w) // 2
     resized[top : top + new_h, left : left + new_w] = image_resized
@@ -90,27 +77,16 @@ def infer_and_draw(image_path, infer_image_size=768):
     n = np.arange(-num_points, num_points + 1)
     directions = (ratio**n) * dist
 
-    extended_points = outward_cumsum(
-        left_point_2d_reconstructed, direction, directions, n
-    )
+    extended_points = outward_cumsum(left_point_2d_reconstructed, direction, directions, n)
 
-    within_bounds = (
-        (extended_points[:, 0] >= min_x)
-        & (extended_points[:, 0] <= max_x)
-        & (extended_points[:, 1] >= min_y)
-        & (extended_points[:, 1] <= max_y)
-    )
+    within_bounds = (extended_points[:, 0] >= min_x) & (extended_points[:, 0] <= max_x) & (extended_points[:, 1] >= min_y) & (extended_points[:, 1] <= max_y)
     best_generated_points = extended_points[within_bounds]
 
     # Convert points to original image pixels
-    best_generated_points = rescale_to_original(
-        best_generated_points, left, top, scale
-    )
+    best_generated_points = rescale_to_original(best_generated_points, left, top, scale)
 
     if len(best_generated_points) > 1:
-        diffs = np.linalg.norm(
-            best_generated_points[:-1] - best_generated_points[1:], axis=1
-        )
+        diffs = np.linalg.norm(best_generated_points[:-1] - best_generated_points[1:], axis=1)
         pred_pix_cm = np.nanmedian(diffs)
     else:
         pred_pix_cm = 0.0
@@ -139,6 +115,4 @@ if __name__ == "__main__":
         "IMG_5299_M2138.JPG",
     )
 
-    origin_point, conversion, ratio, points, direction = infer_and_draw(
-        imagePath, 768
-    )
+    origin_point, conversion, ratio, points, direction = infer_and_draw(imagePath, 768)
